@@ -344,6 +344,15 @@ return network.registerProtocol('amneziawg', {
 		o.nocreate = true;
 		o.optional = true;
 
+		o = s.taboption('general', form.Flag, 'watchdog', _('Watchdog'), _('Optional. Periodically checks peer domain names and automatically updates their endpoints when the resolved IP addresses change.'));
+		o.optional = true;
+
+		o = s.taboption('general', form.Value, 'watchdog_interval', _('Watchdog Interval'), _('Optional. The interval between watchdog checks in seconds. Defaults to 60.'));
+		o.datatype = 'and(uinteger,min(10))';
+		o.default = '60';
+		o.depends('watchdog', '1');
+		o.optional = true;
+
 		o = s.taboption('general', form.Button, '_import', _('Import configuration'), _('Imports settings from an existing AmneziaWG configuration file'));
 		o.inputtitle = _('Load configuration…');
 		o.onclick = function() {
@@ -372,7 +381,7 @@ return network.registerProtocol('amneziawg', {
 		// -- amneziawg -------------------------------------------------------------------
 
 		try {
-			s.tab('amneziawg', _('AmneziaWG Settings'), _('Further information about AmneziaWG interfaces and peers at <a href=\'https://docs.amnezia.org/documentation/amnezia-wg\'>amnezia.org</a>.'));
+			s.tab('amneziawg', _('AmneziaWG Settings'), _('Further information about AmneziaWG interfaces and peers at %s.').format('<a href=\'https://docs.amnezia.org/documentation/amnezia-wg\'>amnezia.org</a>'));
 		}
 		catch(e) {}
 
@@ -399,7 +408,7 @@ return network.registerProtocol('amneziawg', {
 		// -- peers -----------------------------------------------------------------------
 
 		try {
-			s.tab('peers', _('Peers'), _('Further information about AmneziaWG interfaces and peers at <a href=\'https://docs.amnezia.org/documentation/amnezia-wg\'>amnezia.org</a>.'));
+			s.tab('peers', _('Peers'), _('Further information about AmneziaWG interfaces and peers at %s.').format('<a href=\'https://docs.amnezia.org/documentation/amnezia-wg\'>amnezia.org</a>'));
 		}
 		catch(e) {}
 
@@ -460,8 +469,15 @@ return network.registerProtocol('amneziawg', {
 					var key = RegExp.$1,
 					    val = RegExp.$2.trim();
 
-					if (val.length)
-						s[section + '_' + key.toLowerCase()] = val;
+					if (val.length) {
+						const k = section + '_' + key.toLowerCase();
+
+						/* list-valued directives may be repeated */
+						if (/^(address|dns|allowedips)$/.test(key.toLowerCase()) && s[k])
+							s[k] += ',' + val;
+						else
+							s[k] = val;
+					}
 				}
 			}
 
@@ -525,6 +541,23 @@ return network.registerProtocol('amneziawg', {
 			return config;
 		};
 
+		function getImportPeer(publicKey, comment) {
+			const type = 'amneziawg_' + s.section;
+			const [peer, ...duplicates] = publicKey
+				? uci.sections('network', type).filter(peer => peer.public_key === publicKey)
+				: [];
+
+			for (const duplicate of duplicates)
+				uci.remove('network', duplicate['.name']);
+
+			if (peer)
+				return peer['.name'];
+
+			const sid = uci.add('network', type);
+			uci.set('network', sid, 'description', comment || _('Imported peer configuration'));
+			return sid;
+		}
+
 		ss.handleApplyConfig = function(mode, nodes, comment, ev) {
 			const input = nodes.querySelector('textarea').value;
 			const error = nodes.querySelector('.alert-message');
@@ -559,23 +592,15 @@ return network.registerProtocol('amneziawg', {
 						s.getOption('dns').getUIElement(s.section).setValue(config.interface_dns);
 
 					for (let pconf of config.peers) {
-						const sid = uci.add('network', 'amneziawg_' + s.section);
+						const sid = getImportPeer(pconf.peer_publickey, comment);
 
-						uci.sections('network', 'amneziawg_' + s.section, function(peer) {
-							if (peer.public_key == pconf.peer_publickey)
-								uci.remove('network', peer['.name']);
-						});
-
-						uci.set('network', sid, 'description', comment || _('Imported peer configuration'));
 						uci.set('network', sid, 'public_key', pconf.peer_publickey);
 						uci.set('network', sid, 'preshared_key', pconf.peer_presharedkey);
 						uci.set('network', sid, 'allowed_ips', pconf.peer_allowedips);
 						uci.set('network', sid, 'persistent_keepalive', pconf.peer_persistentkeepalive);
 
-						if (pconf.peer_endpoint) {
-							uci.set('network', sid, 'endpoint_host', pconf.peer_endpoint[0]);
-							uci.set('network', sid, 'endpoint_port', pconf.peer_endpoint[1]);
-						}
+						uci.set('network', sid, 'endpoint_host', pconf.peer_endpoint?.[0]);
+						uci.set('network', sid, 'endpoint_port', pconf.peer_endpoint?.[1]);
 					}
 
 					return s.map.save(null, true);
@@ -585,27 +610,21 @@ return network.registerProtocol('amneziawg', {
 			}
 			else {
 				return getPublicAndPrivateKeyFromPrivate(config.interface_privatekey).then(function(keypair) {
-					const sid = uci.add('network', 'amneziawg_' + s.section);
+					const sid = getImportPeer(keypair.pub, comment);
 					const pub = s.formvalue(s.section, 'public_key');
+					const pconf = config.peers.find(peer => peer.peer_publickey === pub);
 
-					uci.sections('network', 'amneziawg_' + s.section, function(peer) {
-						if (peer.public_key == keypair.pub)
-							uci.remove('network', peer['.name']);
-					});
-
-					uci.set('network', sid, 'description', comment || _('Imported peer configuration'));
 					uci.set('network', sid, 'public_key', keypair.pub);
 					uci.set('network', sid, 'private_key', keypair.priv);
 
-					for (let pconf of config.peers) {
-						if (pconf.peer_publickey == pub) {
-							uci.set('network', sid, 'preshared_key', pconf.peer_presharedkey);
-							uci.set('network', sid, 'allowed_ips', pconf.peer_allowedips);
-							uci.set('network', sid, 'persistent_keepalive', pconf.peer_persistentkeepalive);
+					uci.set('network', sid, 'preshared_key', pconf?.peer_presharedkey);
+					uci.set('network', sid, 'persistent_keepalive', pconf?.peer_persistentkeepalive);
 
-							break;
-						}
-					}
+					/* the peer may use the addresses assigned to the imported interface */
+					uci.set('network', sid, 'allowed_ips', config.interface_address?.map(function(addr) {
+						const ip = addr.split('/')[0];
+						return ip + (ip.indexOf(':') > -1 ? '/128' : '/32');
+					}));
 
 					return s.map.save(null, true);
 				}).then(function() {
@@ -873,6 +892,10 @@ return network.registerProtocol('amneziawg', {
 		o.modalonly = true;
 		o.validate = validateU16Range;
 		o.placeholder = '0';
+
+		o = ss.option(form.Flag, 'watchdog', _('Watchdog'), _('If unchecked, the watchdog skips checking this peer. When "Endpoint Host" is absent or is an IP, the watchdog will not check this peer regardless of whether this flag is checked.'));
+		o.default = o.enabled;
+		o.modalonly = true;
 
 		o = ss.option(form.DummyValue, '_keyops', _('Configuration Export'),
 			_('Generates a configuration suitable for import on a AmneziaWG peer'));

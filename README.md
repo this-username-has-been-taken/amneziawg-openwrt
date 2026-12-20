@@ -11,6 +11,9 @@ A: YAAWG fully supports AmneziaWG v3.1, adding random packet trailers and the op
 **Q: Should I use the kernel module or the Go implementation?**  
 A: Use the kernel module by default. If it doesn't work for you, switch to the Go implementation. More info [here](#kmod-amneziawg-vs-amneziawg-go).
 
+**Q: My VPN server has a dynamic IP. Do I have to restart the interface every time it changes?**  
+A: No. Use the server's domain name as the peer's `Endpoint Host` and enable the [watchdog](#watchdog) on the AmneziaWG interface. The router will pick up the new address once DNS returns it.
+
 **Q: Why should I still compile the packages myself?**  
 A: There are several reasons:  
 1. OpenWRT supports many architectures and targets, and only the most popular ones are prebuilt.  
@@ -43,6 +46,10 @@ The main differences and objectives are:
    - Added support for v3.1 protocol parameters: the `Random Trailers` and `Disable Cookies` interface checkboxes.
    - The AmneziaWG parameters are now described by a single table, so the settings tab, the configuration import and the configuration export can never drift apart.
    - The exported peer QR code is now bounded so that even a long v3.1 configuration always scales down to fit the page instead of getting cut off.
+   - Configuration import now accepts multiple `Address`, `DNS` and `AllowedIPs` lines in the same section.
+   - Reimporting a peer with the same public key keeps its description and local settings, including `Route Allowed IPs` and `Watchdog`.
+   - When you import a client's configuration as a peer, LuCI uses the client's `Address` entries as the peer's allowed IPs. For example, `10.0.0.2/24` becomes `10.0.0.2/32` and `fd00::2/64` becomes `fd00::2/128`. This way, importing a client that routes all its traffic through the VPN won't give it the entire `0.0.0.0/0` or `::/0` range on the server.
+   - Added [watchdog](#watchdog) settings for interfaces and individual peers.
 
 2. `amneziawg-tools` has been aligned with the upstream repository [amneziawg-tools](https://github.com/amnezia-vpn/amneziawg-tools/):
    - The package is now compiled based on the upstream repository.
@@ -54,6 +61,7 @@ The main differences and objectives are:
    - Added support for v2.0 protocol parameters: S3-S4, I1-I5.
    - Added support for v3.0 protocol parameters and ranged `PersistentKeepalive`.
    - Added support for v3.1 protocol parameters: `RandomTrailers` and `DisableCookies` on the interface.
+   - The watchdog can now run automatically for each interface. Existing cron jobs are still supported.
 
 3. `kmod-amneziawg` is now compiled entirely based on the upstream [amneziawg-linux-kernel-module](https://github.com/amnezia-vpn/amneziawg-linux-kernel-module) repository.
    - Added support for v2.0 protocol parameters: S3-S4, I1-I5.
@@ -153,6 +161,52 @@ AmneziaWG v3.1 is a superset of the previous versions, and both `kmod-amneziawg`
 3. The client-side timing parameters (the v3.0 timings and the ranged `Persistent Keep Alive`) may be used against an older peer, since they never change the wire format.
 4. The server-side parameters that change the wire format (`HeaderProtectionKey`, `ContentPaddingAddition` from v3.0 and `RandomTrailers`, `DisableCookies` from v3.1) must be set identically on both ends. A peer that does not enable them will silently drop the packets it cannot parse.
 5. Always upgrade `amneziawg-tools` together with `kmod-amneziawg` or `amneziawg-go`. The tools only pass a parameter down to the implementation when it is actually configured, so an older kernel module keeps working as long as the newer parameters are empty, but starts to fail with `Unable to modify interface` once they are set.
+
+## Watchdog
+
+Suppose your VPN server is at `vpn.example.com` and your ISP changes its IP address. Even after your dynamic DNS service updates the record, the router may still be sending packets to the old address. The watchdog periodically resolves the name and updates the peer's endpoint without restarting the tunnel.
+
+### How to enable it in LuCI
+
+1. Go to `Network -> Interfaces` and click `Edit` next to your AmneziaWG interface.
+2. On the `General Settings` tab, check `Watchdog`. Leave `Watchdog Interval` at `60` seconds or choose another value of at least `10` seconds.
+3. On the `Peers` tab, edit the peer. Enter the domain name in `Endpoint Host` and the port in `Endpoint Port` (default `51820`). Leave `Watchdog` checked for this peer. Uncheck it for any peers you want to skip.
+4. Save the changes and click `Save & Apply`.
+
+The watchdog is disabled by default on the interface and enabled by default for each peer. It skips disabled peers and peers whose `Endpoint Host` is empty or already an IPv4 or IPv6 address. You don't need a cron job or `Persistent Keep Alive` for this mode.
+
+### How to configure it via UCI
+
+For an existing interface called `awg0` with a hostname configured for the peer, run:
+
+```sh
+uci set network.awg0.watchdog='1'
+uci set network.awg0.watchdog_interval='60'
+uci commit network
+/etc/init.d/network reload
+```
+
+To exclude a peer, set `option watchdog '0'` in its existing `config amneziawg_awg0` section in `/etc/config/network` and reload the network configuration. To turn off automatic checks for the entire interface, repeat the commands above with `network.awg0.watchdog='0'`. These settings are local to OpenWrt and don't go into the AmneziaWG `.conf` file.
+
+### How it works
+
+When `awg0` comes up with the watchdog enabled, OpenWrt starts `/usr/bin/amneziawg_watchdog awg0` as a separate service. The script checks the peers immediately, then waits for the configured interval between checks. OpenWrt stops the service when `awg0` goes down.
+
+On the first check and whenever the set of addresses returned by DNS changes, the watchdog compares the current endpoint with the DNS reply. If the current IP is still in the reply, it leaves the endpoint alone. Otherwise it asks `awg` to resolve the name again and set the endpoint using the configured port. As long as the DNS reply stays the same, the watchdog leaves roaming peers alone.
+
+If DNS returns no addresses, the watchdog keeps the current endpoint and retries after 10 seconds. Make sure the router can resolve the server's name even when the tunnel is down.
+
+To check the result, run `resolveip vpn.example.com` and compare the addresses with the endpoint shown by `awg show awg0 endpoints`. Substitute your own domain name and interface name.
+
+### What if I already run the watchdog from cron?
+
+You can keep your existing entry in `/etc/crontabs/root`:
+
+```cron
+* * * * * /usr/bin/amneziawg_watchdog
+```
+
+When run without arguments, the script skips interfaces that have the automatic watchdog enabled. On the remaining active AmneziaWG interfaces it checks peers with `Persistent Keep Alive` enabled (recommended value: `25` seconds). If at least 150 seconds have passed since the last handshake, it asks `awg` to resolve the hostname again. The per-peer `Watchdog` checkbox applies in both modes.
 
 ## `kmod-amneziawg` vs `amneziawg-go`
 

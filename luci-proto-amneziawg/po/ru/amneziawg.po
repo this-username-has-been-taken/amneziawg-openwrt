@@ -39,12 +39,23 @@ msgstr "Рекомендуемый. IP адреса интерфейса Amnezia
 msgid "AmneziaWG Settings"
 msgstr "Настройки AmneziaWG"
 
-msgid ""
-"Further information about AmneziaWG interfaces and peers at <a href='https://"
-"docs.amnezia.org/documentation/amnezia-wg'>amnezia.org</a>."
-msgstr ""
-"Дополнительная информация об AmneziaWG интерфейсах и узлах приведена по "
-"адресу <a href='https://docs.amnezia.org/documentation/amnezia-wg'>amnezia.org</a>."
+msgid "Further information about AmneziaWG interfaces and peers at %s."
+msgstr "Подробнее об интерфейсах и узлах AmneziaWG см. на сайте %s."
+
+msgid "Watchdog"
+msgstr "Проверка адресов узлов"
+
+msgid "Optional. Periodically checks peer domain names and automatically updates their endpoints when the resolved IP addresses change."
+msgstr "Периодически проверяет доменные имена узлов и автоматически обновляет их IP-адреса при изменении записей DNS."
+
+msgid "Watchdog Interval"
+msgstr "Интервал проверки"
+
+msgid "Optional. The interval between watchdog checks in seconds. Defaults to 60."
+msgstr "Интервал между проверками в секундах. По умолчанию 60."
+
+msgid "If unchecked, the watchdog skips checking this peer. When \"Endpoint Host\" is absent or is an IP, the watchdog will not check this peer regardless of whether this flag is checked."
+msgstr "Снимите флажок, чтобы исключить узел из проверки. Если адрес узла не задан или указан в виде IP-адреса, проверка всегда пропускается."
 
 msgid "Junk packet count."
 msgstr "Количество мусорных пакетов."

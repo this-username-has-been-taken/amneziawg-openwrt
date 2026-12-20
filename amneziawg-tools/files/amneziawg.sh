@@ -61,6 +61,8 @@ proto_amneziawg_init_config() {
 	proto_config_add_int "listen_port"
 	proto_config_add_int "mtu"
 	proto_config_add_string "fwmark"
+	proto_config_add_boolean "watchdog"
+	proto_config_add_int "watchdog_interval"
 	proto_config_add_int "awg_jc"
 	proto_config_add_int "awg_jmin"
 	proto_config_add_int "awg_jmax"
@@ -235,6 +237,30 @@ ensure_key_is_generated() {
 	fi
 }
 
+proto_amneziawg_watchdog() {
+	local config="$1"
+	local action="$2"
+
+	json_init
+	json_add_string name "amneziawg_watchdog_${config}"
+	if [ "$action" = "set" ]; then
+		json_add_object instances
+		json_add_object main
+		json_add_array command
+		json_add_string "" /usr/bin/amneziawg_watchdog
+		json_add_string "" "$config"
+		json_close_array
+		json_add_array respawn
+		json_add_int "" 3600
+		json_add_int "" 1
+		json_add_int "" 10
+		json_close_array
+		json_close_object
+		json_close_object
+	fi
+	ubus -S call service "$action" "$(json_dump)" >/dev/null
+}
+
 proto_amneziawg_setup() {
 	local config="$1"
 	local awg_dir="/tmp/amneziawg"
@@ -248,6 +274,7 @@ proto_amneziawg_setup() {
 	local ip6prefix
 	local nohostroute
 	local tunlink
+	local watchdog
 
 	ensure_key_is_generated "${config}"
 
@@ -260,6 +287,7 @@ proto_amneziawg_setup() {
 	config_get ip6prefix "${config}" "ip6prefix"
 	config_get nohostroute "${config}" "nohostroute"
 	config_get tunlink "${config}" "tunlink"
+	config_get_bool watchdog "${config}" "watchdog" 0
 
 	if proto_amneziawg_is_kernel_mode; then
 		logger -t "amneziawg" "info: using kernel-space kmod-amneziawg for ${AWG}"
@@ -335,10 +363,15 @@ proto_amneziawg_setup() {
 	fi
 
 	proto_send_update "${config}"
+
+	if [ "$watchdog" = 1 ]; then
+		proto_amneziawg_watchdog "$config" set
+	fi
 }
 
 proto_amneziawg_teardown() {
 	local config="$1"
+	proto_amneziawg_watchdog "$config" delete 2>/dev/null || true
 	if proto_amneziawg_is_kernel_mode; then
 		ip link del dev "${config}" >/dev/null 2>&1
 	else
