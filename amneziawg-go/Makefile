@@ -3,13 +3,13 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=amneziawg-go
-PKG_VERSION:=3.1.3
+PKG_VERSION:=3.1.4
 PKG_RELEASE:=1
 
 PKG_SOURCE_PROTO:=git
 PKG_SOURCE_URL:=https://github.com/amnezia-vpn/amneziawg-go.git
 # Reference: master
-PKG_SOURCE_VERSION:=b5928efb6ca19f0153958460c3d141f04abc5c2e
+PKG_SOURCE_VERSION:=1015ffbe5c7c17b1911521bdd9c8f63b8bfc5c11
 PKG_MIRROR_HASH:=skip
 
 PKG_BUILD_DEPENDS:=golang/host
